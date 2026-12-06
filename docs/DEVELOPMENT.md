@@ -17,7 +17,7 @@
 | 工作内容 | 先读代码 | 关联说明 |
 | --- | --- | --- |
 | 启动、服务与恢复 | `lib/main.dart`、`lib/app_services.dart`、`lib/ui/startup_failure_page.dart`、`lib/data/state_store.dart` | [本地状态恢复](LOCAL-STATE-RECOVERY.md) |
-| 网盘协议与账号 | `lib/data/providers/`、`lib/data/cloud_repository.dart`、`lib/domain/auth.dart` | [链接识别](LINK-RECOGNITION.md)、[浏览器 UA](CLOUD-BROWSER-UA.md) |
+| 网盘协议与账号 | `lib/data/providers/`、`lib/data/cloud_repository.dart`、`lib/domain/auth.dart` | [链接识别](LINK-RECOGNITION.md)、[浏览器 UA](CLOUD-BROWSER-UA.md)、[游客分享下载](GUEST-SHARE-DOWNLOAD.md) |
 | 搜索与来源运行时 | `lib/data/resource_search.dart`、`lib/data/client_search_engine.dart`、`lib/data/sources/` | [资源搜索](RESOURCE-SEARCH.md)、[来源架构](REMOTE-SOURCE-ARCHITECTURE.md) |
 | 下载、上传、跨盘传输 | `lib/download/`、`lib/upload/`、`lib/transfer/`、`lib/data/uploads/` | [下载性能](DOWNLOAD-PERFORMANCE.md)、[文件夹上传](FOLDER-UPLOAD.md)、[跨盘传输](CROSS-DRIVE-TRANSFER.md) |
 | 文档预览 | `lib/preview/`、`lib/ui/document_preview.dart`、`lib/ui/document_download_preview.dart` | [本地文档预览](DOCUMENT-PREVIEW.md) |

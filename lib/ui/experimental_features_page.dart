@@ -110,7 +110,7 @@ class ExperimentalFeaturesPage extends StatelessWidget {
               _cloud(
                 context,
                 title: '夸克网盘',
-                guestDescription: '单个文件不能超过 50 MB。',
+                guestDescription: '无需登录，游客下载不限制文件大小。',
                 guestSetting: 'quarkGuestDirectDownload',
                 guestEnabled: settings.quarkGuestDirectDownload,
                 authenticatedEnabled: settings.quarkAuthenticatedDirectDownload,

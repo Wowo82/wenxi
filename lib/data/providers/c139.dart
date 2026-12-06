@@ -1101,6 +1101,82 @@ class C139Connector extends CloudConnector {
     )).copyWith(fileName: file.name, cleanup: cleanup);
   }
 
+  /// Guests can list every shared file, but 139 only publishes a playable
+  /// address for videos. That address is a signed HLS manifest, so the saved
+  /// result is the server's transcode (720p, `.ts`), not the original file.
+  Future<DownloadSpec> _guestShareDownload(BrowseSession s, CloudFile f) async {
+    require(
+      s.platform == platform && s.meta('linkId').isNotEmpty,
+      '移动云盘分享信息已失效，请重新解析链接',
+    );
+    if (s.meta('linkCode').isNotEmpty) {
+      throw const AccountLoginRequired('移动口令分享需要先登录移动云盘，请登录后转存下载');
+    }
+    final address = await OperationProgress.step(
+      OperationStage.downloadLink,
+      () => _sharePresentUrl(s, f),
+    );
+    if (address.isEmpty) {
+      throw AccountLoginRequired(
+        '移动云盘分享中只有视频支持免登录播放和下载；请登录移动云盘后转存《${f.name}》再下载',
+      );
+    }
+    final uri = Uri.tryParse(address);
+    require(
+      uri != null &&
+          uri.scheme == 'https' &&
+          uri.userInfo.isEmpty &&
+          (uri.host == '139.com' || uri.host.endsWith('.139.com')),
+      '移动云盘未返回有效的视频播放地址，请稍后重试',
+    );
+    DiagnosticLog.event(
+      'c139.share_guest_hls',
+      fields: {'file': DiagnosticLog.reference(f.id)},
+    );
+    return DownloadSpec(
+      url: address,
+      fileName: f.name,
+      // The manifest lists transcoded segments, so the original size does not
+      // describe the saved result.
+      expectedSize: 0,
+      headers: {'User-Agent': ua, 'Referer': 'https://yun.139.com/'},
+    );
+  }
+
+  /// Read the short-lived playback address of one shared file. The listing API
+  /// only exposes it per page, so look the file up in its own directory.
+  Future<String> _sharePresentUrl(BrowseSession s, CloudFile f) async {
+    final dir = f.parentId.ifEmpty('root');
+    for (var begin = 1; begin <= 4001; begin += 200) {
+      RequestScope.checkpoint();
+      final page = data(
+        await share(
+          '$shareBase/IOutLink/getOutLinkInfoV6',
+          'getOutLinkInfoReq',
+          {
+            'account': '',
+            'linkID': s.meta('linkId'),
+            'passwd': s.meta('password'),
+            'caSrt': 1,
+            'coSrt': 1,
+            'srtDr': 0,
+            'bNum': begin,
+            'pCaID': dir,
+            'eNum': begin + 199,
+          },
+          null,
+          anonymous: true,
+        ),
+      );
+      final files = page.list('coLst');
+      final match = files.where((item) => item.str('coID') == f.id).firstOrNull;
+      if (match != null) return match.str('presentURL');
+      final count = files.length + page.list('caLst').length;
+      if (count < 200) return '';
+    }
+    return '';
+  }
+
   @override
   Future<CloudFile> createFolder(
     BrowseSession s,
@@ -1236,8 +1312,8 @@ class C139Connector extends CloudConnector {
   ) async {
     require(!f.isDirectory, '文件夹不能直接下载');
     if (s.mode == BrowseMode.share) {
-      require(c != null, '分享下载需要先登录网盘账号');
-      return _transferDownload(s, f, c!);
+      if (c == null) return _guestShareDownload(s, f);
+      return _transferDownload(s, f, c);
     }
     return OperationProgress.step(OperationStage.downloadLink, () async {
       final auth = (c == null ? '' : authorization(c)).ifEmpty(

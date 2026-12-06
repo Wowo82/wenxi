@@ -607,8 +607,8 @@ void main() {
       expect(find.text('突破文件大小限制'), findsOneWidget);
       expect(find.text('游客下载'), findsNWidgets(2));
       expect(find.textContaining('修改后自动保存'), findsNothing);
-      expect(find.textContaining('50 MB'), findsOneWidget);
-      expect(find.textContaining('游客下载不限制文件大小'), findsOneWidget);
+      expect(find.textContaining('50 MB'), findsNothing);
+      expect(find.textContaining('游客下载不限制文件大小'), findsNWidgets(2));
       expect(find.textContaining('已登录时优先使用账号解析下载'), findsOneWidget);
       expect(find.textContaining('已登录时也优先尝试游客下载'), findsNothing);
       expect(services.settings.quarkAuthenticatedDirectDownload, isFalse);

@@ -328,7 +328,7 @@ class CookieCloudConnector extends QuarkUcConnector {
           if (session.meta('stoken').isEmpty || file.token.isEmpty) {
             throw const _ShareDirectUnavailable('分享下载凭证缺失');
           }
-          return _shareDownload(session, file);
+          return _shareDownload(session, file, account);
         }, isolated: true);
     Future<DownloadSpec?> recover(Credential? account) async {
       try {
@@ -383,11 +383,7 @@ class CookieCloudConnector extends QuarkUcConnector {
           '请登录后重试（$guestFailure）',
         );
       }
-      throw AccountLoginRequired(
-        quark
-            ? '夸克游客不支持超过50MB文件下载，请登录夸克网盘再试'
-            : '${platform.shortName}此文件不支持游客下载，请登录后重试',
-      );
+      throw AccountLoginRequired('${platform.shortName}此分享暂不支持游客下载，请登录后重试');
     }
     if (!accountEnabled) {
       DiagnosticLog.event(
@@ -437,6 +433,7 @@ class CookieCloudConnector extends QuarkUcConnector {
   Future<DownloadSpec?> _shareDownload(
     BrowseSession session,
     CloudFile file,
+    Credential? account,
   ) async {
     final shareUa = quark
         ? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 QuarkPC/6.9.7.761 QuarkCloudDrivePC/6.9.7.761 quark-cloud-drive/2.5.40'
@@ -448,11 +445,17 @@ class CookieCloudConnector extends QuarkUcConnector {
             '"Not=A?Brand";v="99", "Chromium";v="100", "Google Chrome";v="100"',
     };
     final owner = _sessions.current!.owner;
+    // The PC web entry only opens a single image to guests (code 31001).  Both
+    // drives accept the WeChat entry for every shared file type and size, so a
+    // visitor without an account asks there instead of requiring login.
+    final guest = account == null;
     final response = await _sessions.transport.postJsonRead(
-      url('file/download', {
-        'sys': 'win32',
-        've': quark ? '6.9.7.761' : '1.8.8',
-      }),
+      url(
+        'file/download',
+        guest
+            ? {'fr': 'wechat'}
+            : {'sys': 'win32', 've': quark ? '6.9.7.761' : '1.8.8'},
+      ),
       {
         'fids': [file.id],
         'fids_token': [file.token],
@@ -460,14 +463,24 @@ class CookieCloudConnector extends QuarkUcConnector {
         'stoken': session.meta('stoken'),
         if (quark) ...{'speedup_session': '', 'token': ''},
       },
-      {...headers(''), ...clientHeaders},
+      guest
+          ? {
+              ...clientHeaders,
+              'Cookie': '',
+              'Accept': 'application/json, text/plain, */*',
+              'Origin': origin,
+              'Referer': '$origin/',
+            }
+          : {...headers(''), ...clientHeaders},
     );
     await _sessions._accept(response, owner);
     _sessions.checkpoint();
     if ({404, 405}.contains(response.status)) {
       throw _ShareDirectUnavailable('下载接口返回 HTTP ${response.status}');
     }
-    if (!quark && {408, 429, 500, 502, 503, 504}.contains(response.status)) {
+    if (!quark &&
+        guest &&
+        {408, 429, 500, 502, 503, 504}.contains(response.status)) {
       throw HttpRequestFailure(
         'UC 游客下载暂不可用（HTTP ${response.status}），请稍后重试或登录账号下载',
         kind: 'uc_guest',

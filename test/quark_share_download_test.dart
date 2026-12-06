@@ -64,7 +64,8 @@ class _Fixture {
   String? capacityFailure;
   AppException? outsideError;
   AppException? saveError, directError;
-  bool authenticatedDirectAvailable = false, failCleanup = false;
+  bool authenticatedDirectAvailable = false, guestDirectAvailable = false;
+  bool failCleanup = false;
   int? directUnavailableStatus;
   String? transferCookie;
   bool guestRefreshNeedsLogin = false;
@@ -98,6 +99,15 @@ class _Fixture {
     if (r.uri.host == 'dl.quark.cn') {
       expect(r.headers['Range'], 'bytes=0-0');
       expect(r.headers['Cookie'], contains('__pus=fixture-account'));
+      return HttpResult(206, 'x', {
+        'content-range': ['bytes 0-0/${probeSize ?? rootFileSize}'],
+        'content-length': ['1'],
+      });
+    }
+    if (r.uri.host == 'dl-guest.drive.quark.cn' ||
+        r.uri.host == 'dl-guest.drive.uc.cn') {
+      expect(r.headers['Range'], 'bytes=0-0');
+      expect(r.headers['Cookie'], isEmpty);
       return HttpResult(206, 'x', {
         'content-range': ['bytes 0-0/${probeSize ?? rootFileSize}'],
         'content-length': ['1'],
@@ -216,6 +226,19 @@ class _Fixture {
           if (directExpirations > 0) {
             directExpirations--;
             return jsonResponse({'status': 400, 'code': 41020}, 400);
+          }
+          if (guestDirectAvailable &&
+              (r.uri.queryParameters['fr'] ?? '') == 'wechat' &&
+              (r.headers['Cookie'] ?? '').isEmpty) {
+            return _ok([
+              {
+                'fid': directFileId ?? rootFileId,
+                'size': rootFileSize,
+                'download_url': platform == CloudPlatform.quark
+                    ? 'https://dl-guest.drive.quark.cn/visitor'
+                    : 'https://dl-guest.drive.uc.cn/visitor',
+              },
+            ]);
           }
           if (authenticatedDirectAvailable &&
               (r.headers['Cookie'] ?? '').contains('__pus=fixture-account')) {
@@ -460,7 +483,7 @@ void main() {
         isA<AccountLoginRequired>().having(
           (error) => error.message,
           'message',
-          contains('游客不支持超过50MB'),
+          contains('暂不支持游客下载'),
         ),
       ),
     );
@@ -637,21 +660,39 @@ void main() {
     },
   );
 
-  test('Quark guest size restriction uses unsupported wording', () async {
-    final f = _Fixture(signedIn: false)..rootFileSize = 100 * 1024 * 1024;
-    final session = await f.repository.share(f.link);
-    final file = (await f.repository.list(session, session.rootId)).first;
-    await expectLater(
-      f.repository.prepare(session, file),
-      throwsA(
-        isA<AccountLoginRequired>().having(
-          (error) => error.message,
-          'message',
-          '夸克游客不支持超过50MB文件下载，请登录夸克网盘再试',
-        ),
-      ),
+  for (final platform in [CloudPlatform.quark, CloudPlatform.uc]) {
+    test(
+      '$platform guest downloads a large file through the WeChat entry',
+      () async {
+        final f =
+            _Fixture(
+                platform: platform,
+                signedIn: false,
+                directPolicy: (_, _) => true,
+              )
+              ..rootFileSize = 100 * 1024 * 1024
+              ..guestDirectAvailable = true;
+        final session = await f.repository.share(f.link);
+        final file = (await f.repository.list(session, session.rootId)).first;
+        final spec = await f.repository.prepare(session, file);
+        final request = f.calls('/file/download').single;
+        expect(request.uri.queryParameters['fr'], 'wechat');
+        expect(
+          request.uri.queryParameters['pr'],
+          platform == CloudPlatform.quark ? 'ucpro' : 'UCBrowser',
+        );
+        expect(request.headers['Cookie'], isEmpty);
+        expect(
+          spec.url,
+          platform == CloudPlatform.quark
+              ? 'https://dl-guest.drive.quark.cn/visitor'
+              : 'https://dl-guest.drive.uc.cn/visitor',
+        );
+        expect(spec.expectedSize, f.rootFileSize);
+        expect(spec.guestDownload, isTrue);
+      },
     );
-  });
+  }
 
   for (final failure in ['response', 'task']) {
     test(
