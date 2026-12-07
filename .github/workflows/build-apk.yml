@@ -1,0 +1,78 @@
+name: Build installable APK
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  apk:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      PUB_HOSTED_URL: https://pub.dev
+      FLUTTER_STORAGE_BASE_URL: https://storage.googleapis.com
+      GOPROXY: https://proxy.golang.org,direct
+      GOTOOLCHAIN: go1.24.7
+      GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          android: 'true'
+      - name: Install pinned Android SDK components
+        run: |
+          $sdkmanager = Join-Path $env:ANDROID_HOME 'cmdline-tools/latest/bin/sdkmanager.bat'
+          & $sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          if ($LASTEXITCODE -ne 0) { throw 'Android SDK installation failed.' }
+      - name: Build community APK without signing
+        run: |
+          ./tool/build-android.ps1 -BuildConfig config/build.community.json -Unsigned
+          $apk = 'build/app/outputs/flutter-apk/app-release.apk'
+          if (-not (Test-Path -LiteralPath $apk)) { throw 'Release APK was not produced.' }
+      - name: Sign release APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if (-not $env:KEYSTORE_BASE64) { throw 'Missing ANDROID_KEYSTORE_BASE64 secret.' }
+          $keystore = Join-Path $env:RUNNER_TEMP 'release.jks'
+          [IO.File]::WriteAllBytes($keystore, [Convert]::FromBase64String($env:KEYSTORE_BASE64))
+          $version = ((Select-String -Path pubspec.yaml -Pattern '^version:\s*(.+)$').Matches[0].Groups[1].Value.Trim() -split '\+')[0]
+          $name = "wenxi-$version-community-arm64.apk"
+          $source = 'build/app/outputs/flutter-apk/app-release.apk'
+          $aligned = Join-Path $env:RUNNER_TEMP 'app-release-aligned.apk'
+          $signed = Join-Path $env:RUNNER_TEMP $name
+          $buildTools = Join-Path $env:ANDROID_HOME 'build-tools/36.0.0'
+          & (Join-Path $buildTools 'zipalign.exe') -p -f 4 $source $aligned
+          if ($LASTEXITCODE -ne 0) { throw 'zipalign failed.' }
+          & (Join-Path $buildTools 'apksigner.bat') sign --ks $keystore --ks-key-alias $env:KEY_ALIAS `
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD `
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true `
+            --out $signed $aligned
+          if ($LASTEXITCODE -ne 0) { throw 'apksigner failed.' }
+          & (Join-Path $buildTools 'apksigner.bat') verify --verbose --print-certs $signed
+          if ($LASTEXITCODE -ne 0) { throw 'APK signature verification failed.' }
+          New-Item -ItemType Directory -Force -Path '.local/apk' | Out-Null
+          Copy-Item -LiteralPath $signed -Destination (Join-Path '.local/apk' $name)
+          $hash = (Get-FileHash -LiteralPath (Join-Path '.local/apk' $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+          "SHA256 $hash" | Out-File -FilePath (Join-Path '.local/apk' 'SHA256SUMS.txt') -Encoding ascii
+          "APK: $name`nSHA256: $hash" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wenxi-community-arm64-apk
+          path: .local/apk/*
+          retention-days: 30
+          if-no-files-found: error
